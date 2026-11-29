@@ -30,32 +30,32 @@ The reader's [resource checks](../../../docs/reference/shaders.md#glslc-outputs-
 
 ## Benchmark route
 
-[\`bench.tsv\`](bench.tsv) contains \`roadsters-reborn-boxster\`, recorded with \`DM_REC\` from keyboard navigation and physical Flydigi Dune Fox driving input. It selects **Grand Ocean Coast → Roadsters Reborn**, the **Porsche Boxster Spyder**, and **GT Silver Metallic**. The event is on Grand Ocean Road at 3 PM. Its complete navigation and pause/restart prefix is retained; the measurement window is **540–600 seconds after launch**. The prefix includes stationary time outside that window.
+[`bench.tsv`](bench.tsv) contains `roadsters-reborn-boxster`, recorded with `DM_REC` from keyboard navigation and physical Flydigi Dune Fox driving input. It selects **Grand Ocean Coast → Roadsters Reborn**, the **Porsche Boxster Spyder**, and **GT Silver Metallic**. The event is on Grand Ocean Road at 3 PM. Its complete navigation and pause/restart prefix is retained; the measurement window is **540–600 seconds after launch**. The prefix includes stationary time outside that window.
 
 Keep an untouched, local copy of the starting save. The tested state has Roadsters Reborn marked NEW, Grand Ocean Coast at 0/1, racer level 1 with zero bounty, and the Boxster Spyder available with 0.0 miles driven. Use English and the default controls. A different save can change the menu sequence: validate the screenshots before comparing timings. Saves are not part of this route or its report.
 
-From the repository root, with \`BUILD\` set to the \`010029B0118E8000_build\` folder made by \`--platform mac\` and \`START_SAVE\` to that preserved save copy:
+From the repository root, with `BUILD` set to the `010029B0118E8000_build` folder made by `--platform mac` and `START_SAVE` to that preserved save copy:
 
-\`\`\`sh
+```sh
 python scripts/bench.py "$BUILD" --route roadsters-reborn-boxster \\
   --save "$START_SAVE" --runs 3 --fps 60 --scale 1 \\
   --env DM_AUDIO=1 --env DM_LANG=en-US --env DM_WINDOW_TOP=1 \\
   --env DM_KBD_PLAYER=own --env DM_PAD_MERGE=0 \\
   --shots 600.5 \\
   --lock "$BUILD/bench/measure.lock" --out "$BUILD/bench/m6-baseline"
-\`\`\`
+```
 
-Clear \`DM_REC\`, \`DM_KEYS\`, \`DM_AUDIO_DUMP\`, \`DM_DETCLOCK\`, and \`DM_DETCLOCK_PACE\` from the parent environment before replay. Keep the window visible and leave controllers untouched (or disconnect them); do not operate the game keyboard during replay. The benchmark copies the starting save into each run's output. Review screenshots to confirm the race, car, motion and progress: a successful bench exit alone only proves that frames were produced.
+Clear `DM_REC`, `DM_KEYS`, `DM_AUDIO_DUMP`, `DM_DETCLOCK`, and `DM_DETCLOCK_PACE` from the parent environment before replay. Keep the window visible and leave controllers untouched (or disconnect them); do not operate the game keyboard during replay. The benchmark copies the starting save into each run's output. Review screenshots to confirm the race, car, motion and progress: a successful bench exit alone only proves that frames were produced.
 
-The measured window is 540–600 s. The current upstream \`scripts/bench.py\` defaults its visual-proof screenshot to 600.5 s, after the measurement window; the command keeps \`--shots 600.5\` explicit so that the timing boundary is visible and reproducible. Keep any additional in-window diagnostic captures separate from timing comparisons: readback/PNG capture can stall a frame and change adaptive pacing. This after-window command is **not** the command used for the original results below and has not been measured on this M6.
+The measured window is 540–600 s. The current upstream `scripts/bench.py` defaults its visual-proof screenshot to 600.5 s, after the measurement window; the command keeps `--shots 600.5` explicit so that the timing boundary is visible and reproducible. Keep any additional in-window diagnostic captures separate from timing comparisons: readback/PNG capture can stall a frame and change adaptive pacing. This after-window command is **not** the command used for the original results below and has not been measured on this M6.
 
-- **Current: fixed-clock startup stalls at present 1.** On the tested M6 build, \`DM_DETCLOCK=16666667\` with \`DM_DETCLOCK_PACE=1\` left the guest main thread in \`dm_guest_sleep_ns\` after its first present. Normal guest time allowed loading to continue. This route therefore uses the normal clock. Frame-stamped input does not guarantee identical simulation or pictures across runs; see [input recording and its limits](../../../docs/development.md#recording-input-dm_rec).
+- **Current: fixed-clock startup stalls at present 1.** On the tested M6 build, `DM_DETCLOCK=16666667` with `DM_DETCLOCK_PACE=1` left the guest main thread in `dm_guest_sleep_ns` after its first present. Normal guest time allowed loading to continue. This route therefore uses the normal clock. Frame-stamped input does not guarantee identical simulation or pictures across runs; see [input recording and its limits](../../../docs/development.md#recording-input-dm_rec).
 
 ### Initial Apple M6 results (2026-11-01, in-window screenshots)
 
-**Current: near 60 fps, with occasional long frames.** Three sequential runs of the route on commit \`ee6648cb2bb46c19255c1d04f88e9c40d36ef6b4\`, using update 1.0.3 (v196608), main build \`799d1061182c1302e08e706a5f967b5b22da9d1\`. Mac mini, Apple M6, 16 GiB, macOS 27.2 (26B123), Xcode 27.1 (27A9275); the locked Metal compiler is \`32023.921 (metalfe-32023.921.6)\`. Target 60 fps, render scale 1, audio on, normal guest time. The host logged a 1920×1080 swap chain/crop in a 1280×720 window drawable on a 144 Hz display, with Game Mode off. Other desktop apps were not closed; ambient temperature was not recorded.
+**Current: near 60 fps, with occasional long frames.** Three sequential runs of the route on commit `ee6648cb2bb46c19255c1d04f88e9c40d36ef6b4`, using update 1.0.3 (v196608), main build `799d1061182c1302e08e706a5f967b5b22da9d1`. Mac mini, Apple M6, 16 GiB, macOS 27.2 (26B123), Xcode 27.1 (27A9275); the locked Metal compiler is `32023.921 (metalfe-32023.921.6)`. Target 60 fps, render scale 1, audio on, normal guest time. The host logged a 1920×1080 swap chain/crop in a 1280×720 window drawable on a 144 Hz display, with Game Mode off. Other desktop apps were not closed; ambient temperature was not recorded.
 
-\`scripts/bench.py\` at that commit measured each run's 540–600 s window. The actual trials explicitly set \`--shots 95,185,305,450,525,555,585\`, overriding the script's default: captures at 555 and 585 s were inside the measured interval. These original results include the capture workload and are not a measurement with screenshots excluded. No frames or capture-adjacent samples have been removed. Times below are milliseconds; \`over_budget\` counts frames longer than 25 ms (1.5 times the target frame time).
+`scripts/bench.py` at that commit measured each run's 540–600 s window. The actual trials explicitly set `--shots 95,185,305,450,525,555,585`, overriding the script's default: captures at 555 and 585 s were inside the measured interval. These original results include the capture workload and are not a measurement with screenshots excluded. No frames or capture-adjacent samples have been removed. Times below are milliseconds; `over_budget` counts frames longer than 25 ms (1.5 times the target frame time).
 
 | Run | Frames | FPS | Frame P50 | Frame P95 | Frame P99 | Frame max | GPU P50 | GPU P95 | Dropped | over_budget |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -63,7 +63,7 @@ The measured window is 540–600 s. The current upstream \`scripts/bench.py\` de
 | 2 | 3587 | 59.8 | 13.99 | 21.06 | 21.21 | 103.35 | 5.11 | 7.53 | 2 | 11 |
 | 3 | 3590 | 59.8 | 13.99 | 21.08 | 21.23 | 111.53 | 5.12 | 7.72 | 2 | 9 |
 
-Median FPS is 59.8 (59.8–59.9), frame P99 21.21 ms (21.16–21.23), and GPU P50 5.11 ms (5.07–5.12). These are initial normal-clock results with diagnostic screenshots, not evidence of a constant 16.67 ms frame interval or an M4-to-M6 speedup. The causes of the 79.84–111.53 ms longest frames have not been established; these data alone do not attribute them to the GPU, shader compilation or CPU scheduling. The script did not report a numerical game-speed metric in this mode.
+Median FPS is 59.8 (59.8–59.9), frame P99 21.21 ms (21.16–21.23), and GPU P50 5.11 ms (5.07–5.12). These are initial normal-clock results with diagnostic screenshots, not evidence of a constant 16.67 ms frame interval or an M4-to-M6 speedup. The causes of the 79.84–111.53 ms longest frames have not been established; these data alone do not attribute them to the GPU, shader compilation or CPU scheduling. The original run report did not include a numerical game-speed metric for these measurements.
 
 The largest frames occurred at 585.205, 599.871 and 595.534 s respectively. The first is near the nominal 585 s capture; the other two are away from capture times and each logged five new pipelines and ten shader libraries, with 100.9 and 116.0 ms of synchronous creation accounting. Those counters are per-frame differences, and their times need not equal the exclusive critical path. This is a diagnostic lead, not an attribution of every hitch. Screenshot requests/completions have no precise timestamp in these logs, and long-frame messages are printed eight frames late, so adjacent log lines alone do not establish capture causation.
 
