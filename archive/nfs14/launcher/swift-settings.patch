@@ -1,0 +1,159 @@
+--- a/Launcher.swift
++++ b/Launcher.swift
+@@ -11,7 +11,7 @@
+ 
+ struct LauncherView: View {
+     @ObservedObject var m: LauncherModel
+-    let done: (Bool) -> Void
++    let done: (LauncherAction) -> Void
+     let fit: (CGFloat) -> Void
+     @AppStorage("window.show") private var show = true
+     @AppStorage("window.advanced") private var advanced = false
+@@ -22,25 +22,22 @@
+                 Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 64, height: 64).accessibilityHidden(true)
+                 VStack(alignment: .leading, spacing: 2) {
+                     Text(info("CFBundleName") ?? "Game").font(.title2.weight(.semibold))
+-                    Text("Version \(info("CFBundleShortVersionString") ?? "1.0")").foregroundStyle(.secondary)
++                    Text("实验版本 \(info("CFBundleShortVersionString") ?? "0.4.0")").foregroundStyle(.secondary)
+                 }
+                 Spacer()
+             }
+             .padding([.horizontal, .top], 20)
+             Form {
+                 settingSections(basic: true)
+-                CloudSavesSection()
+                 Section {
+-                    DisclosureGroup("Advanced settings", isExpanded: $advanced) {}
++                    Text("设置在下次启动游戏时生效")
++                    Text("抗锯齿模式互斥，纹理开关作用于支持的采样器。NX Play 抗锯齿实验条目直接使用本窗口已保存的选择。实验存档独立保存。").font(.footnote).foregroundStyle(.secondary)
++                }
++                if m.settings.contains(where: { !$0.basic }) {
++                    Section { DisclosureGroup("高级设置", isExpanded: $advanced) {} }
+                 }
+                 if advanced {
+                     settingSections(basic: false)
+-                    Section {
+-                        Button("Reset to tested defaults") { m.reset() }
+-                            .disabled(!m.changed)
+-                    } footer: {
+-                        Text("Brings back all settings this game was tested with.")
+-                    }
+                 }
+             }
+             .formStyle(.grouped)
+@@ -50,14 +47,16 @@
+                 fit(extraHeight)
+             }
+             HStack {
+-                Toggle("Show this window at launch", isOn: $show).toggleStyle(.checkbox)
++                Toggle("启动时显示此窗口", isOn: $show).toggleStyle(.checkbox)
+                 Spacer()
+-                Button("Quit") { done(false) }
+-                Button("Play") { done(true) }.keyboardShortcut(.defaultAction)
++                Button("恢复实验默认值") { m.reset() }.disabled(!m.changed)
++                Button("取消") { done(.cancel) }
++                Button("仅保存设置") { done(.save) }
++                Button("保存并启动游戏") { done(.play) }.keyboardShortcut(.defaultAction)
+             }
+             .padding(20)
+         }
+-        .frame(minWidth: 520, idealWidth: 560)
++        .frame(minWidth: 660, idealWidth: 700)
+     }
+ 
+     @ViewBuilder private func settingSections(basic: Bool) -> some View {
+@@ -120,22 +119,26 @@
+ private final class Launcher: NSObject, NSApplicationDelegate, NSWindowDelegate {
+     let model: LauncherModel
+     var window: NSWindow?
+-    var play = false
++    var choice: LauncherAction = .cancel
+ 
+     init(_ model: LauncherModel) { self.model = model }
+ 
+     func applicationDidFinishLaunching(_ n: Notification) {
+         let name = info("CFBundleName") ?? "Game"
+         let menu = NSMenu(), item = NSMenuItem(), app = NSMenu()
+-        app.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+-        app.addItem(withTitle: "Quit \(name)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
++        app.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
++        app.addItem(withTitle: "退出 \(name)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+         item.submenu = app; menu.addItem(item); NSApp.mainMenu = menu
+-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 660), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
++        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 850), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+         w.title = name; w.isReleasedWhenClosed = false; w.delegate = self
+-        w.contentMinSize = NSSize(width: 520, height: 0)
++        w.contentMinSize = NSSize(width: 660, height: 420)
+         window = w
+         if let screen = w.screen ?? NSScreen.main {
+-            w.setFrameTopLeftPoint(NSPoint(x: screen.visibleFrame.midX - w.frame.width / 2, y: screen.visibleFrame.maxY))
++            let visible = screen.visibleFrame
++            let height = min(w.frame.height, visible.height)
++            let width = min(w.frame.width, visible.width)
++            w.setFrame(NSRect(x: visible.midX - width / 2, y: visible.maxY - height,
++                              width: width, height: height), display: false)
+         }
+         let host = NSHostingView(rootView: LauncherView(m: model, done: { [weak self] in self?.finish($0) }, fit: { [weak self] in self?.fit($0) }))
+         host.sizingOptions = []   // the Form's measured scroll content owns the height, including after collapse
+@@ -149,7 +152,7 @@
+         fputs("launcher: quit without starting the game\n", stderr)
+         return .terminateNow   // not terminateCancel, which a logout or restart takes as a refusal and stops
+     }
+-    func windowWillClose(_ n: Notification) { finish(false) }
++    func windowWillClose(_ n: Notification) { finish(.cancel) }
+ 
+     func fit(_ extraHeight: CGFloat) {
+         guard let w = window, let screen = w.screen else { return }
+@@ -157,9 +160,9 @@
+         if abs(frame.height - w.frame.height) > 0.5 { w.setFrame(frame, display: true) }
+     }
+ 
+-    func finish(_ play: Bool) {
++    func finish(_ choice: LauncherAction) {
+         guard let w = window else { return }
+-        window = nil; self.play = play
++        window = nil; self.choice = choice
+         w.delegate = nil; w.orderOut(nil)
+         NSApp.stop(nil)
+         NSApp.postEvent(NSEvent.otherEvent(with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, subtype: 0, data1: 0, data2: 0)!, atStart: true)   // run returns at the next event
+@@ -174,7 +177,7 @@
+     }
+ }
+ 
+-// 1: Play (the window's settings are in the environment), 0: the player quit, 2: no window (no launcher.json, or "Show this window at launch" off): launcher.c applies the saved choices
++// 1: Play (settings in environment), 0: Cancel, 3: Save only, 2: no window (no launcher.json, or "Show this window at launch" off): launcher.c applies the saved choices
+ @_cdecl("dm_mac_launcher")
+ public func dmMacLauncher() -> Int32 {
+     guard let url = Bundle.main.resourceURL?.appendingPathComponent("dm/launcher.json"), let data = try? Data(contentsOf: url) else { return 2 }
+@@ -190,7 +193,7 @@
+     fputs("launcher: \(file.settings.count) settings shown\n", stderr)
+     app.run()
+     app.setActivationPolicy(.prohibited)   // the host is the game's app from here on
+-    guard launcher.play else { fputs("launcher: quit without starting the game\n", stderr); return 0 }
+-    model.apply()
+-    return 1
++    let result = AA2Launch.complete(launcher.choice, model: model)
++    if result != 1 { fputs("launcher: settings window ended without starting the game\n", stderr) }
++    return result
+ }
+--- a/LauncherRow.swift
++++ b/LauncherRow.swift
+@@ -13,7 +13,7 @@
+     private var locked: Bool { m.fixed.contains(s.env) }
+     private var note: String {
+         guard locked else { return s.note }
+-        return (s.note.isEmpty ? "" : s.note + " · ") + (m.fromLaunch.contains(s.env) ? "Set at launch" : "Set by an env file")
++        return (s.note.isEmpty ? "" : s.note + " · ") + (m.fromLaunch.contains(s.env) ? "由启动参数指定" : "由环境文件指定")
+     }
+     private var rangeValue: Binding<Double> {
+         Binding(get: { Double(m.values[s.env] ?? s.def) ?? s.max ?? 1 },
+--- a/LauncherSettings.swift
++++ b/LauncherSettings.swift
+@@ -102,6 +102,7 @@
+             if !ignoreSaved { if s.isDefault(v) { defaults.removeObject(forKey: "launcher." + s.env) } else { defaults.set(v, forKey: "launcher." + s.env) } }
+             setenv(s.env, v, 1); fputs("launcher: \(s.env)=\(v)\(s.isDefault(v) ? "" : " (changed)")\n", stderr)
+         }
++        if !ignoreSaved { defaults.synchronize() }
+     }
+ 
+     // DM_LAUNCHER=0: no screen, but the saved choices still apply (only DM_SAVED_CHOICES=0 ignores them); nothing is written

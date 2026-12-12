@@ -1,0 +1,9 @@
+{
+  "reviewed": false,
+  "description": "Provisional normalized rectangles in displayed top-left-origin coordinates. Review captured first, middle and last frames locally before assigning these names to actual scene content; adjust rectangles and set reviewed=true after inspection. The global region is always measured separately.",
+  "regions": {
+    "car_candidate": {"rect": [0.34, 0.48, 0.66, 0.92], "purpose": "Player car silhouette and nearby road; provisional until visually checked."},
+    "guardrail_candidate": {"rect": [0.02, 0.36, 0.30, 0.66], "purpose": "Left road boundary or guardrail diagonal; provisional until visually checked."},
+    "far_detail_candidate": {"rect": [0.30, 0.25, 0.75, 0.48], "purpose": "Distant scenery and thin detail above the road; provisional until visually checked."}
+  }
+}

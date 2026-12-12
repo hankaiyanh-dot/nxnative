@@ -1,0 +1,291 @@
+diff --git a/dm/gfx/msl/present.metal b/dm/gfx/msl/present.metal
+index 5bfdfeac47934b224905a7ad9b1d62dcc0d91215..f6a15bb6137f99eb1e2608786af57d7f8c4c7d4c 100644
+--- a/dm/gfx/msl/present.metal
++++ b/dm/gfx/msl/present.metal
+@@ -3,5 +3,18 @@
+ using namespace metal;
+ struct V { float4 p [[position]]; float2 uv; };
+ vertex V vs(uint id [[vertex_id]]) { float2 uv = float2((id << 1) & 2, id & 2); V o; o.p = float4(uv * float2(2, -2) + float2(-1, 1), 0, 1); o.uv = uv; return o; }
+-struct Crop { float4 rect; float4 edge; };
+-fragment float4 fs(V in [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]], constant Crop& c [[buffer(0)]]) { return t.sample(s, clamp(in.uv * c.rect.zw + c.rect.xy, c.edge.xy, c.edge.zw)); }
++// Box resolve reused from Xipzer/nxnative PR #345 (022bf5b8); sharpening and reconstruction-size controls are separate.
++struct Crop { float4 rect; float4 edge; float4 box; };
++// box.x: integer taps per axis (1..4); box.yz: one source texel in UV; box.w: reserved, initialized to zero by both encoders.
++// This is an integer-tap approximation at fractional ratios, not an arbitrary-ratio exact area filter.
++fragment float4 fs(V in [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]], constant Crop& c [[buffer(0)]]) {
++  float2 uv = clamp(in.uv * c.rect.zw + c.rect.xy, c.edge.xy, c.edge.zw);
++  int n = int(c.box.x);
++  if (n <= 1) return t.sample(s, uv);
++  float4 a = 0;
++  for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) {
++    float2 o = (float2(x, y) - 0.5 * float(n - 1)) * c.box.yz;
++    a += t.sample(s, clamp(uv + o, c.edge.xy, c.edge.zw));
++  }
++  return a / float(n * n);
++}
+diff --git a/dm/gfx/nvn/nvn_mtl.m b/dm/gfx/nvn/nvn_mtl.m
+index 0763c7cc1af03550780e7140160c62488df4bd8a..ae86f5706c049652d668c7736f8df0404917b57a 100644
+--- a/dm/gfx/nvn/nvn_mtl.m
++++ b/dm/gfx/nvn/nvn_mtl.m
+@@ -464,7 +464,7 @@ void mtl_init(void) {
+     g_present_args = [g_dev newArgumentTableWithDescriptor:pad error:&ate];
+     if (!g_present_args) MDIE("failed to create the present argument table: %s", ate.localizedDescription.UTF8String);
+     for (int i = 0; i < 3; i++) {
+-        g_present_uv[i] = [g_dev newBufferWithLength:sizeof(float) * 8 options:MTLResourceStorageModeShared];
++        g_present_uv[i] = [g_dev newBufferWithLength:sizeof(float) * 12 options:MTLResourceStorageModeShared];
+         if (!g_present_uv[i]) MDIE("failed to create present UV buffer[%d]", i);
+         res_add(g_present_uv[i]);
+     }
+@@ -11599,6 +11599,13 @@ static int present_crop_rect(id<MTLTexture> src, const int crop[4], NSUInteger r
+     }
+     r[0] = crop[0]; r[1] = crop[1]; r[2] = crop[2]; r[3] = crop[3]; return 1;
+ }
++// PR #345's reduction rule, shared by the legacy and Metal 4 encoders: both bind the complete 48-byte Crop ABI.
++// The ratio is measured after optional reconstruction, from the actual source rectangle to the picture's viewport.
++static void present_box(float uv[12], NSUInteger tw, NSUInteger th, NSUInteger cw, NSUInteger ch, MTLViewport vp) {
++    double red = fmax((double)cw / vp.width, (double)ch / vp.height);
++    int n = (int)(red + 0.5); if (n < 1) n = 1; if (n > 4) n = 4;
++    uv[8] = (float)n; uv[9] = 1.0f / tw; uv[10] = 1.0f / th; uv[11] = 0;
++}
+ static int present_encode(id<MTLCommandBuffer> cb, id<MTLTexture> src, id<MTLTexture> dst, const int crop[4]) {
+     NSUInteger r[4]; if (!present_crop_rect(src, crop, r)) return 0;
+     NSUInteger cx = r[0], cy = r[1], cw = r[2], ch = r[3];
+@@ -11620,8 +11627,9 @@ static int present_encode(id<MTLCommandBuffer> cb, id<MTLTexture> src, id<MTLTex
+     id<MTLRenderCommandEncoder> en = [cb renderCommandEncoderWithDescriptor:rp];
+     [en setViewport:vp];
+     [en setRenderPipelineState:g_blit_pso]; [en setFragmentTexture:present_raw_src(src) atIndex:0]; [en setFragmentSamplerState:g_blit_samp atIndex:0];
+-    float uv[8] = {(float)cx / src.width, (float)cy / src.height, (float)cw / src.width, (float)ch / src.height,
++    float uv[12] = {(float)cx / src.width, (float)cy / src.height, (float)cw / src.width, (float)ch / src.height,
+                    (cx + 0.5f) / src.width, (cy + 0.5f) / src.height, (cx + cw - 0.5f) / src.width, (cy + ch - 0.5f) / src.height};
++    present_box(uv, src.width, src.height, cw, ch, vp);
+     if (atomic_load_explicit(&g_origin_ll, memory_order_relaxed)) { uv[1] += uv[3]; uv[3] = -uv[3]; }   // lower-left origin: the window image is stored bottom-up
+     [en setFragmentBytes:uv length:sizeof uv atIndex:0];
+     [en drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+@@ -11719,6 +11727,7 @@ static int present_encode_m4(id<MTL4CommandBuffer> cb, id<MTLTexture> src, id<MT
+     float *uv = uvb.contents; NSUInteger tw = tex.width, th = tex.height, cx = r[0], cy = r[1], cw = r[2], ch = r[3];
+     uv[0] = (float)cx / tw; uv[1] = (float)cy / th; uv[2] = (float)cw / tw; uv[3] = (float)ch / th;
+     uv[4] = (cx + 0.5f) / tw; uv[5] = (cy + 0.5f) / th; uv[6] = (cx + cw - 0.5f) / tw; uv[7] = (cy + ch - 0.5f) / th;
++    present_box(uv, tw, th, cw, ch, vp);
+     if (atomic_load_explicit(&g_origin_ll, memory_order_relaxed)) { uv[1] += uv[3]; uv[3] = -uv[3]; }   // lower-left origin: the window image is stored bottom-up
+     [g_present_args setAddress:uvb.gpuAddress atIndex:0];
+     [en setViewport:vp]; [en setRenderPipelineState:g_blit_pso];
+@@ -11730,7 +11739,7 @@ static int present_encode_m4(id<MTL4CommandBuffer> cb, id<MTLTexture> src, id<MT
+ // returns whether it was submitted. Completion reports the encoding kind, or PRESENT_FAILED on a GPU error. Resources remain resident and retained until GPU completion.
+ static int present_offscreen_m4(id<MTLTexture> src, const int crop[4], id<MTLTexture> out, void (^done)(int)) {
+     id<MTL4CommandAllocator> al = [g_dev newCommandAllocator]; id<MTL4CommandBuffer> cb = [g_dev newCommandBuffer];
+-    id<MTLBuffer> uvb = [g_dev newBufferWithLength:sizeof(float) * 8 options:MTLResourceStorageModeShared];
++    id<MTLBuffer> uvb = [g_dev newBufferWithLength:sizeof(float) * 12 options:MTLResourceStorageModeShared];
+     if (!al || !cb || !uvb) { MLOG("[RED] offscreen present: no command allocator or buffer"); return 0; }
+     id<MTLTexture> raw = present_raw_src(src);
+     fx_state fx = {0};
+@@ -11764,7 +11773,7 @@ static void present_gpu_note(double s, int fx) {
+     v[fx][n[fx]++] = s * 1e3;
+     if (n[fx] < 600) return;
+     double *a = v[fx]; for (int i = 1; i < 600; i++) { double x = a[i]; int j = i - 1; while (j >= 0 && a[j] > x) { a[j + 1] = a[j]; j--; } a[j + 1] = x; }
+-    MLOG("present command buffer GPU time over 600 presents %s: p50 %.3f ms, p95 %.3f ms, max %.3f ms", fx ? "through MetalFX" : "through the bilinear pass", a[299], a[569], a[599]);
++    MLOG("present command buffer GPU time over 600 presents %s: p50 %.3f ms, p95 %.3f ms, max %.3f ms", fx ? "through MetalFX" : "through standard present (bilinear/box)", a[299], a[569], a[599]);
+     n[fx] = 0;
+ }
+ static double g_link_it_tin;   // Enqueue time of the frame the display-link callback is presenting (read and written only on the display-link thread)
+diff --git a/dm/gfx/tests/Makefile b/dm/gfx/tests/Makefile
+index 96b294df67a9257b674ec86c3563c2083fdf6824..f80367fc4d32bf24ac193eecd19abe55d41b92dc 100644
+--- a/dm/gfx/tests/Makefile
++++ b/dm/gfx/tests/Makefile
+@@ -161,6 +161,8 @@ check_t_readback: t_readback
+ 	DM_NVN_FAST_WAKE=0 MTL_DEBUG_LAYER=1 ./t_readback
+ t_present_crop: t_present_crop.m ../nvn/hle_nvn.c ../../host/crash.c ../../host/hle_bigstack.c t_host_stubs.c $(GFX) $(GFX_H)
+ 	clang $(CFLAGS) -fobjc-arc -o $@ t_present_crop.m ../../host/crash.c ../../host/hle_bigstack.c t_host_stubs.c $(filter-out ../nvn/nvn_mtl.m,$(GFX)) $(FW)
++t_present_downsample: t_present_downsample.m t_present_crop.m ../nvn/hle_nvn.c ../../host/crash.c ../../host/hle_bigstack.c t_host_stubs.c $(GFX) $(GFX_H)
++	clang $(CFLAGS) -fobjc-arc -o $@ t_present_downsample.m ../../host/crash.c ../../host/hle_bigstack.c t_host_stubs.c $(filter-out ../nvn/nvn_mtl.m,$(GFX)) $(FW)
+ t_present_rescue: t_present_rescue.m t_present_rescue_focus.c $(MTL_T_DEP)
+ 	clang $(CFLAGS) -fobjc-arc -o $@ t_present_rescue.m t_present_rescue_focus.c $(MTL_T_SRC) $(FW)
+ .PHONY: check_t_present_rescue
+diff --git a/dm/gfx/tests/t_present_downsample.m b/dm/gfx/tests/t_present_downsample.m
+new file mode 100644
+index 0000000000000000000000000000000000000000..11a7af9c6e83a53968e3855722315b6daf9825d7
+--- /dev/null
++++ b/dm/gfx/tests/t_present_downsample.m
+@@ -0,0 +1,183 @@
++// Real present reduction, without game data. A one-texel impulse per n*n source block
++// must contribute 255/(n*n), including impulses a centre-only bilinear sample misses.
++// Reuse the established host stubs; its existing crop test is not run by this entry point.
++#define main present_crop_unused_main
++#include "t_present_crop.m"
++#undef main
++
++static id<MTLTexture> down_source(const uint8_t *rgba, int w, int h, MTLPixelFormat format) {
++    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:w height:h mipmapped:NO];
++    d.storageMode = MTLStorageModeShared; d.usage = MTLTextureUsageShaderRead | MTLTextureUsagePixelFormatView;
++    id<MTLTexture> t = [g_dev newTextureWithDescriptor:d];
++    if (t) { [t replaceRegion:MTLRegionMake2D(0,0,w,h) mipmapLevel:0 withBytes:rgba bytesPerRow:w*4]; res_add(t); res_commit(); }
++    return t;
++}
++
++// Both paths draw through the production encoder. The M4 variant also exercises the
++// offscreen capture's own argument buffer, completion and residency lifetime.
++static uint8_t *down_render(id<MTLTexture> src, const int crop[4], int w, int h, int metal4) {
++    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:w height:h mipmapped:NO];
++    d.storageMode = MTLStorageModePrivate; d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
++    id<MTLTexture> dst = [g_dev newTextureWithDescriptor:d];
++    if (!src || !dst) { EXPECT("source and output textures allocated",1,0); return NULL; }
++    if (metal4) {
++        int kind = present_offscreen_wait(src,crop,dst);
++        EXPECT("M4 reduction uses the standard present with MetalFX off",PRESENT_STANDARD,kind);
++        if (kind != PRESENT_STANDARD) return NULL;
++    } else {
++        id<MTLCommandBuffer> cb = [g_q commandBuffer];
++        int ok = present_encode(cb,src,dst,crop); EXPECT("legacy reduction encoded",1,ok);
++        if (!ok) return NULL;
++        [cb commit]; [cb waitUntilCompleted];
++        EXPECT("legacy reduction completed",MTLCommandBufferStatusCompleted,cb.status);
++        if (cb.status != MTLCommandBufferStatusCompleted) return NULL;
++    }
++    id<MTLBuffer> rb = [g_dev newBufferWithLength:(NSUInteger)w*h*4 options:MTLResourceStorageModeShared];
++    id<MTLCommandBuffer> cb = [g_q commandBuffer]; id<MTLBlitCommandEncoder> bl = [cb blitCommandEncoder];
++    [bl copyFromTexture:dst sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0,0,0) sourceSize:MTLSizeMake(w,h,1)
++              toBuffer:rb destinationOffset:0 destinationBytesPerRow:w*4 destinationBytesPerImage:(NSUInteger)w*h*4];
++    [bl endEncoding]; [cb commit]; [cb waitUntilCompleted];
++    EXPECT("present readback completed",MTLCommandBufferStatusCompleted,cb.status);
++    if (!rb || cb.status != MTLCommandBufferStatusCompleted) return NULL;
++    uint8_t *out = malloc((size_t)w*h*4); if (out) memcpy(out,rb.contents,(size_t)w*h*4);
++    return out;
++}
++
++static void down_impulse(int n, int metal4, int inset, MTLPixelFormat format) {
++    const int W=8,H=6,cw=W*n,ch=H*n,sw=cw+2*inset,sh=ch+2*inset;
++    uint8_t *px=malloc((size_t)sw*sh*4);
++    // Magenta outside the crop catches sampling across valid-content boundaries.
++    for (int y=0;y<sh;y++) for (int x=0;x<sw;x++) {
++        uint8_t *p=px+4*(y*sw+x); p[0]=255;p[1]=0;p[2]=255;p[3]=255;
++        if (x>=inset && x<inset+cw && y>=inset && y<inset+ch) {
++            int white=(x-inset)%n==0 && (y-inset)%n==0;
++            p[0]=p[1]=p[2]=white?255:0;
++        }
++    }
++    int crop[4]={inset,inset,cw,ch};
++    id<MTLTexture> src=down_source(px,sw,sh,format); free(px);
++    uint8_t *out=down_render(src,crop,W,H,metal4);
++    // Hand-derived block means: one white texel among 1, 4, 9 or 16 opaque texels.
++    const int means[5]={0,255,64,28,16}; int bad=0;
++    if (out) for (int i=0;i<W*H;i++) bad+=abs(out[4*i]-means[n])>1 || abs(out[4*i+1]-means[n])>1 || abs(out[4*i+2]-means[n])>1 || out[4*i+3]!=255;
++    else bad=W*H;
++    char name[200]; snprintf(name,sizeof name,"%s %d:1 impulse mean %d, crop inset %d, %s (%d pixels)",metal4?"M4":"legacy",n,means[n],inset,format==MTLPixelFormatRGBA8Unorm_sRGB?"raw sRGB":"RGBA",W*H);
++    if (bad && out) printf("  first pixel RGBA %u,%u,%u,%u\n",out[0],out[1],out[2],out[3]);
++    EXPECT(name,0,bad); free(out); res_remove(src);
++}
++
++// Frozen pre-change present shader: an independent negative control used only by
++// --reference-linear. The real encoder, sampler, crop and viewport stay identical.
++static int down_reference_pipeline(void) {
++    static const char source[] =
++        "#include <metal_stdlib>\n"
++        "using namespace metal;\n"
++        "struct V { float4 p [[position]]; float2 uv; };\n"
++        "vertex V vs(uint id [[vertex_id]]) { float2 uv=float2((id<<1)&2,id&2); V o; o.p=float4(uv*float2(2,-2)+float2(-1,1),0,1); o.uv=uv; return o; }\n"
++        "struct Crop { float4 rect; float4 edge; };\n"
++        "fragment float4 fs(V in [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]], constant Crop& c [[buffer(0)]]) { return t.sample(s,clamp(in.uv*c.rect.zw+c.rect.xy,c.edge.xy,c.edge.zw)); }\n";
++    NSError *e=nil; id<MTLLibrary> lib=[g_dev newLibraryWithSource:@(source) options:nil error:&e];
++    MTLRenderPipelineDescriptor *pd=[MTLRenderPipelineDescriptor new];
++    pd.vertexFunction=[lib newFunctionWithName:@"vs"];pd.fragmentFunction=[lib newFunctionWithName:@"fs"];
++    pd.colorAttachments[0].pixelFormat=MTLPixelFormatRGBA8Unorm;
++    id<MTLRenderPipelineState> pso=lib?[g_dev newRenderPipelineStateWithDescriptor:pd error:&e]:nil;
++    if (!pso) { fprintf(stderr,"reference shader failed: %s\n",e.localizedDescription.UTF8String);return 0; }
++    present_pipeline(MTLPixelFormatRGBA8Unorm); g_blit_pso=pso;
++    return 1;
++}
++
++static uint8_t *down_read_png(const char *path, int *w, int *h) {
++    NSURL *url=[NSURL fileURLWithPath:@(path)];
++    CGImageSourceRef source=CGImageSourceCreateWithURL((__bridge CFURLRef)url,NULL);
++    CGImageRef image=source?CGImageSourceCreateImageAtIndex(source,0,NULL):NULL;
++    if (!image) { if (source) CFRelease(source);fprintf(stderr,"cannot read PNG: %s\n",path);return NULL; }
++    size_t iw=CGImageGetWidth(image),ih=CGImageGetHeight(image);
++    if (!iw || !ih || iw>16384 || ih>16384) { CGImageRelease(image);CFRelease(source);return NULL; }
++    uint8_t *rgba=calloc(iw*ih,4);CGColorSpaceRef cs=CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
++    CGContextRef ctx=rgba?CGBitmapContextCreate(rgba,iw,ih,8,iw*4,cs,kCGImageAlphaPremultipliedLast|kCGBitmapByteOrder32Big):NULL;
++    if (ctx) {
++        CGContextSetBlendMode(ctx,kCGBlendModeCopy);CGContextDrawImage(ctx,CGRectMake(0,0,iw,ih),image);
++        // A PNG stores straight RGBA; the bitmap decoder supplies premultiplied RGBA.
++        for (size_t i=0;i<iw*ih;i++) if (rgba[4*i+3] && rgba[4*i+3]<255)
++            for (int c=0;c<3;c++) rgba[4*i+c]=(uint8_t)MIN(255,(rgba[4*i+c]*255+rgba[4*i+3]/2)/rgba[4*i+3]);
++        *w=(int)iw;*h=(int)ih;
++    } else { free(rgba);rgba=NULL; }
++    if (ctx) CGContextRelease(ctx);CGColorSpaceRelease(cs);CGImageRelease(image);CFRelease(source);
++    return rgba;
++}
++
++static int down_write_png(const char *path, const uint8_t *rgba, int w, int h) {
++    CGColorSpaceRef cs=CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
++    CGDataProviderRef data=CGDataProviderCreateWithData(NULL,rgba,(size_t)w*h*4,NULL);
++    CGImageRef image=CGImageCreate(w,h,8,32,w*4,cs,kCGImageAlphaLast|kCGBitmapByteOrder32Big,data,NULL,false,kCGRenderingIntentDefault);
++    NSURL *url=[NSURL fileURLWithPath:@(path)];
++    CGImageDestinationRef dest=image?CGImageDestinationCreateWithURL((__bridge CFURLRef)url,(__bridge CFStringRef)UTTypePNG.identifier,1,NULL):NULL;
++    int ok=0;if (dest) { CGImageDestinationAddImage(dest,image,NULL);ok=CGImageDestinationFinalize(dest);CFRelease(dest); }
++    if (image) CGImageRelease(image);CGDataProviderRelease(data);CGColorSpaceRelease(cs);
++    if (!ok) fprintf(stderr,"cannot write PNG: %s\n",path);
++    return ok;
++}
++
++static void down_png_roundtrip(void) {
++    // Unequal top/bottom colours catch a decoder, GPU or PNG writer flipping rows;
++    // the midtone also catches an unwanted sRGB decode/encode during the present.
++    static const uint8_t pixels[24]={255,0,0,255, 0,255,0,255, 128,64,200,255, 11,37,91,255, 0,0,255,255, 255,255,0,255};
++    char path[1024];snprintf(path,sizeof path,"%snfs-present-rgba-%d.png",NSTemporaryDirectory().UTF8String,getpid());
++    EXPECT("synthetic PNG written",1,down_write_png(path,pixels,2,3));
++    int w=0,h=0;uint8_t *decoded=down_read_png(path,&w,&h);unlink(path);
++    EXPECT("PNG keeps width",2,w);EXPECT("PNG keeps height",3,h);
++    EXPECT("PNG decode keeps top-to-bottom RGBA and midtones",1,decoded && !memcmp(decoded,pixels,sizeof pixels));
++    if (!decoded) return;
++    id<MTLTexture> src=down_source(decoded,w,h,MTLPixelFormatRGBA8Unorm_sRGB);free(decoded);
++    for (int metal4=0;metal4<2;metal4++) {
++        uint8_t *out=down_render(src,NULL,2,3,metal4);
++        EXPECT(metal4?"M4 PNG pixels stay upright with raw sRGB bytes":"legacy PNG pixels stay upright with raw sRGB bytes",1,out && !memcmp(out,pixels,sizeof pixels));
++        if (out) {
++            EXPECT("present PNG written",1,down_write_png(path,out,2,3));
++            decoded=down_read_png(path,&w,&h);unlink(path);
++            EXPECT("present PNG export keeps row order and RGBA",1,decoded && w==2 && h==3 && !memcmp(decoded,pixels,sizeof pixels));
++            free(decoded);free(out);
++        }
++    }
++    res_remove(src);
++}
++
++static int down_cli(int argc, const char **argv) {
++    const char *input=NULL,*output=NULL;int w=0,h=0,reference=0;
++    for (int i=1;i<argc;i++) {
++        if (!strcmp(argv[i],"--input") && i+1<argc) input=argv[++i];
++        else if (!strcmp(argv[i],"--output") && i+1<argc) output=argv[++i];
++        else if ((!strcmp(argv[i],"--width") || !strcmp(argv[i],"--height")) && i+1<argc) {
++            int is_width=!strcmp(argv[i],"--width");char *end=NULL;long value=strtol(argv[++i],&end,10);
++            if (!end || *end || value<1 || value>16384) return 2;
++            if (is_width) w=(int)value;else h=(int)value;
++        } else if (!strcmp(argv[i],"--reference-linear")) reference=1;
++        else return 2;
++    }
++    if (!input || !output || !w || !h) return 2;
++    int iw=0,ih=0;uint8_t *rgba=down_read_png(input,&iw,&ih);if (!rgba) return 1;
++    id<MTLTexture> src=down_source(rgba,iw,ih,MTLPixelFormatRGBA8Unorm_sRGB);free(rgba);
++    if (reference && !down_reference_pipeline()) { res_remove(src);return 1; }
++    uint8_t *out=down_render(src,NULL,w,h,1);res_remove(src);
++    int ok=out && down_write_png(output,out,w,h);free(out);
++    if (ok) printf("%s present: %dx%d -> %dx%d: %s\n",reference?"reference bilinear":"production",iw,ih,w,h,output);
++    return ok?0:1;
++}
++
++int main(int argc, const char **argv) { @autoreleasepool {
++    mtl_init();g_fx_mode=0;atomic_store(&g_origin_ll,0);
++    if (argc>1) {
++        int result=down_cli(argc,argv);
++        if (result==2) fprintf(stderr,"usage: %s --input image.png --output image.png --width pixels --height pixels [--reference-linear]\n",argv[0]);
++        return result;
++    }
++    for (int m4=0;m4<2;m4++) {
++        for (int n=1;n<=4;n++) down_impulse(n,m4,0,MTLPixelFormatRGBA8Unorm);
++        down_impulse(4,m4,3,MTLPixelFormatRGBA8Unorm);
++        down_impulse(3,m4,2,MTLPixelFormatRGBA8Unorm_sRGB);
++    }
++    down_png_roundtrip();
++    EXPECT("MetalFX off creates no spatial compiler",1,g_fx_comp==nil);
++    printf("t_present_downsample: %d checks, %d failed\n",cases,failed);
++    return failed!=0;
++} }

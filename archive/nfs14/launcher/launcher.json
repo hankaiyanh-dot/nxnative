@@ -1,0 +1,152 @@
+{
+  "schema": 1,
+  "game": "010029B0118E8000",
+  "settings": [
+    {
+      "env": "DM_UPSCALE",
+      "kind": "choice",
+      "label": "内部渲染分辨率",
+      "note": "提高车身与场景细节；更高档位会增加 GPU 时间和统一内存占用。",
+      "default": "2",
+      "section": "分辨率与抗锯齿",
+      "level": "basic",
+      "options": [
+        [
+          "1",
+          "1× — 原始分辨率"
+        ],
+        [
+          "1.5",
+          "1.5×"
+        ],
+        [
+          "2",
+          "2× — 增强"
+        ]
+      ]
+    },
+    {
+      "env": "DM_PRESENT_AA",
+      "kind": "choice",
+      "label": "抗锯齿模式",
+      "note": "四种模式互斥。SSAA 为默认下采样基线；FXAA、SMAA 在输出分辨率处理边缘，也会处理 HUD 与文字，可能使其变柔和。动态闪烁改善仍待验证。",
+      "default": "ssaa",
+      "section": "分辨率与抗锯齿",
+      "level": "basic",
+      "options": [
+        [
+          "off",
+          "关闭 — 原始双线性"
+        ],
+        [
+          "ssaa",
+          "SSAA — 多点下采样"
+        ],
+        [
+          "fxaa",
+          "FXAA — 输出画面抗锯齿"
+        ],
+        [
+          "smaa",
+          "SMAA 1×（实验）"
+        ]
+      ]
+    },
+    {
+      "env": "DM_ANISO",
+      "kind": "choice",
+      "label": "各向异性过滤",
+      "note": "提升适用纹理采样器的最低过滤档位；原版保留游戏请求，比较与非 Mipmap 采样器除外。",
+      "default": "8",
+      "section": "纹理增强",
+      "level": "basic",
+      "options": [
+        [
+          "0",
+          "原版"
+        ],
+        [
+          "2",
+          "至少 2×"
+        ],
+        [
+          "4",
+          "至少 4×"
+        ],
+        [
+          "8",
+          "至少 8×"
+        ],
+        [
+          "16",
+          "至少 16×"
+        ]
+      ]
+    },
+    {
+      "env": "DM_TRILINEAR",
+      "kind": "toggle",
+      "label": "三线性 Mipmap 过滤",
+      "note": "仅在适用的 Mipmap 采样器上启用；可能使远景层级过渡更平滑。",
+      "default": "0",
+      "section": "纹理增强",
+      "level": "basic"
+    },
+    {
+      "env": "DM_TEXTURE_LOD_BIAS",
+      "kind": "choice",
+      "label": "相对 Mipmap LOD 偏移",
+      "note": "相对游戏原值调整。负值可能更锐、也更易闪烁；正值可能更柔和。0 为不追加偏移。",
+      "default": "0",
+      "section": "纹理增强",
+      "level": "basic",
+      "options": [
+        [
+          "-0.5",
+          "-0.5"
+        ],
+        [
+          "-0.375",
+          "-0.375"
+        ],
+        [
+          "-0.25",
+          "-0.25"
+        ],
+        [
+          "-0.125",
+          "-0.125"
+        ],
+        [
+          "0",
+          "0 — 不追加偏移"
+        ],
+        [
+          "0.125",
+          "+0.125"
+        ],
+        [
+          "0.25",
+          "+0.25"
+        ],
+        [
+          "0.375",
+          "+0.375"
+        ],
+        [
+          "0.5",
+          "+0.5"
+        ]
+      ]
+    },
+    {
+      "env": "DM_METAL_HUD",
+      "kind": "toggle",
+      "label": "Metal 性能 HUD",
+      "note": "显示 Metal 提供的性能信息。统一内存不能等同于独立显存。",
+      "default": "0",
+      "section": "性能显示",
+      "level": "basic"
+    }
+  ]
+}

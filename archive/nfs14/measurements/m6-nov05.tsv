@@ -1,0 +1,7 @@
+case	seconds	display_intervals	fps	frame_p95_ms	frame_p99_ms	frames_over_25ms	game_gpu_p50_ms	game_gpu_p95_ms	display_p95_ms	intervals_over_25ms	discarded	present_gpu_samples	present_gpu_p50_ms	present_gpu_p95_ms
+static-off	1.8	108	60.0061	21.053	21.111	0	8.179	8.951	20.848	0	0	120	0.145	0.16
+static-fxaa	1.8	108	60.0063	21.058	21.135	0	8.204	8.989	20.848	0	0	120	0.197	0.212
+static-smaa	1.8	108	60.0063	21.001	21.032	0	8.19	8.748	20.848	0	0	120	0.281	0.294
+static-ssaa	1.8	108	60.0063	20.995	21.184	0	8.191	8.444	20.848	0	0	120	0.311	0.317
+stationary-ssaa	1181.921	70900	59.9948	21.064	21.17	4	8.129	8.385	20.848	4	0			
+recorded-drive	51.0	3052	59.884	21.016	21.122	11	7.915	8.418	20.848	4	0			
